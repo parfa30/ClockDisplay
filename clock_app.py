@@ -3,7 +3,7 @@ import subprocess
 import requests
 import feedparser
 from dash import Dash, html, dcc, Input, Output
-from ics import Calendar
+from icalendar import Calendar
 
 calendar_url = 'webcal://p164-caldav.icloud.com/published/2/MTUxNjAyODU4MjE1MTYwMr2AJsqbYhCPxep-ns0Hob-kcP5YxzOtbD4OOMsMQankt4ROeWH6sgYocsGZVKcvE1vb8onlumNz38Wbrt3bAKQ'
 
@@ -56,7 +56,7 @@ def get_upcoming_events(ics_url, days=3):
         return None
 
     try:
-        calendars = Calendar.parse_multiple(r.text)
+        cal = Calendar.from_ical(r.content)
     except Exception as e:
         print(f"Calendar parse error: {e}")
         return None
@@ -68,30 +68,28 @@ def get_upcoming_events(ics_url, days=3):
 
     events = []
 
-    for cal in calendars:
-        for e in cal.events:
-            if not e.begin:
-                continue
-            try:
-                if e.all_day:
-                    event_date = e.begin.date()
-                    if today <= event_date <= cutoff_date:
-                        events.append({
-                            "name": e.name or "No Title",
-                            "start": datetime.datetime.combine(event_date, datetime.time.min).astimezone()
-                        })
-                else:
-                    start = e.begin.datetime
-                    if start.tzinfo is None:
-                        start = start.replace(tzinfo=datetime.timezone.utc)
-                    start = start.astimezone()
-                    if now <= start <= cutoff:
-                        events.append({
-                            "name": e.name or "No Title",
-                            "start": start
-                        })
-            except Exception as ex:
-                print(f"Event parse error ({e.name}): {ex}")
+    for component in cal.walk():
+        if component.name != "VEVENT":
+            continue
+        try:
+            dtstart = component.get("DTSTART").dt
+            name = str(component.get("SUMMARY", "No Title"))
+
+            if isinstance(dtstart, datetime.date) and not isinstance(dtstart, datetime.datetime):
+                # All-day event
+                if today <= dtstart <= cutoff_date:
+                    events.append({
+                        "name": name,
+                        "start": datetime.datetime.combine(dtstart, datetime.time.min).astimezone()
+                    })
+            else:
+                if dtstart.tzinfo is None:
+                    dtstart = dtstart.replace(tzinfo=datetime.timezone.utc)
+                dtstart = dtstart.astimezone()
+                if now <= dtstart <= cutoff:
+                    events.append({"name": name, "start": dtstart})
+        except Exception as ex:
+            print(f"Event parse error: {ex}")
 
     events.sort(key=lambda x: x["start"])
     return events
